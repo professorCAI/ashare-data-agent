@@ -582,7 +582,7 @@ git commit -m "docs(knowledge): add A-share business terms, schema and agent gui
 {"id":"q04","split":"dev","answer_type":"scalar","difficulty":"L1","tags":["单表过滤","沪深300"],"question":"2023-12-29 沪深 300 的收盘点位是多少？","gold_sql":"SELECT close FROM index_daily WHERE symbol='sh000300' AND trade_date='2023-12-29'"}
 {"id":"q05","split":"dev","answer_type":"scalar","difficulty":"L1","tags":["单表过滤","行业"],"question":"股票池里有多少只银行行业的股票？","gold_sql":"SELECT COUNT(*) FROM stock_info WHERE industry='银行'"}
 {"id":"q06","split":"dev","answer_type":"scalar","difficulty":"L1","tags":["单表过滤","行业"],"question":"股票池一共覆盖多少个行业？","gold_sql":"SELECT COUNT(DISTINCT industry) FROM stock_info"}
-{"id":"q07","split":"dev","answer_type":"scalar","difficulty":"L1","tags":["单表过滤"],"question":"股票 000001 属于哪个行业？","gold_sql":"SELECT industry FROM stock_info WHERE code='000001'"}
+{"id":"q07","split":"dev","answer_type":"scalar","difficulty":"L1","tags":["单表过滤"],"question":"股票 000002（万科A）属于哪个行业？","gold_sql":"SELECT industry FROM stock_info WHERE code='000002'"}
 {"id":"q08","split":"dev","answer_type":"scalar","difficulty":"L1","tags":["单表过滤"],"question":"2015 年有多少个交易日有行情数据？","gold_sql":"SELECT COUNT(DISTINCT trade_date) FROM stock_daily WHERE YEAR(trade_date)=2015"}
 {"id":"q09","split":"dev","answer_type":"scalar","difficulty":"L1","tags":["单表过滤"],"question":"600000 在 2020 年有多少个交易日有记录？","gold_sql":"SELECT COUNT(*) FROM stock_daily WHERE code='600000' AND YEAR(trade_date)=2020"}
 {"id":"q10","split":"test","answer_type":"scalar","difficulty":"L1","tags":["单表过滤"],"question":"2023 年贵州茅台（600519）的最高价是多少？","gold_sql":"SELECT MAX(high) FROM stock_daily WHERE code='600519' AND YEAR(trade_date)=2023"}
@@ -717,7 +717,7 @@ if __name__ == "__main__":
 python eval/build_gold.py --dsn "mysql+pymysql://stock_ro:stock_ro_2027@127.0.0.1:3306/stock_agent?charset=utf8mb4" --pool-csv "D:\Quantitative Trading Framework\data\股票池_日线_前复权.csv"
 ```
 
-Expected: 打印 40 行 `qXN -> {...}` 且最后 `wrote ... gold.json 40 items`；抽查 q26 的 value 为 `-19.32`、q27 为 `-50.05`、q28 为 `1571`（应与 `D:\Quantitative Trading Framework` 的 README 数字一致）。若哪条 gold_sql 执行报错，改到执行通过为止。
+Expected: 打印 40 行 `qXN -> {...}` 且最后 `wrote ... gold.json 40 items`；抽查 q26 的 value 为 `-18.12`、q27 为 `-41.2`、q28 为 `1571`（池数据 CSV 现算口径；注意与 `Quantitative Trading Framework/README.md` 的 -19.32 / -50.05 不同——那是旧的 600000.csv 前复权基准，别混用）。若哪条 gold_sql 执行报错，改到执行通过为止。
 
 - [ ] **Step 4: Commit**
 
