@@ -47,7 +47,7 @@
 | 接入 | `GraphController`（REST + SSE 流）、`AgentController` / `PromptConfigController` / `ModelConfigController`（管理 API）、`McpServerService`（MCP Server：nl2sql、listAgents） |
 | 工作流 | Spring AI Alibaba Graph 的 `StateGraph`：IntentRecognition → EvidenceRecall → QueryEnhance → SchemaRecall → TableRelation → FeasibilityAssessment → Planner → PlanExecutor（可 HumanFeedback）→ SqlGenerate → SemanticConsistency → SqlExecute → PythonGenerate → PythonExecute → PythonAnalyze → ReportGenerator |
 | 模型 | `AiModelRegistry`（OpenAI 兼容 + DashScope 热切换 Chat / Embedding） |
-| 数据 | 业务库 MySQL、管理库 MySQL（`agent` / `model_config` / `user_prompt_config` 等）、向量库（ES 8 或 Milvus）、文件（OSS 可选） |
+| 数据 | 业务库 MySQL、管理库 MySQL（`agent` / `model_config` / `user_prompt_config` 等）、向量库（默认内存 SimpleVectorStore；可选 ES 8 / Milvus profile）、文件（OSS 可选） |
 | 执行 | Spring AI Alibaba Sandbox + Docker（任务级容器、PEP 723 依赖） |
 | 前端 | `data-agent-frontend-nuxt`（Nuxt / Vue 3），ECharts 报告 |
 | 观测 | Langfuse 可选，OpenTelemetry + Micrometer |
@@ -186,15 +186,15 @@ ETL 脚本（`eval/` 同级的 `etl/`，Python + pandas）读取两份 CSV 写�
 
 **我们的改动点只有三处**：EvidenceRecall 的语料（§4）、FeasibilityAssessment 的数据范围规则（2015-01-05 ~ 2023-12-29）、`SqlExecute` 前的只读守卫（§6）。其余节点不动。
 
-## 6. 护栏与错误处理（5 件套）
+## 6. 护栏与错误处理（1 项继承验证 + 4 项新增）
 
 | 项 | 做法 | 验收（怎么证明） |
 |---|---|---|
-| API Key 鉴权 | 新增拦截器：校验请求头 `X-API-Key` 与 `agent.api_key` 及 `api_key_enabled`（DataAgent 默认不拦） | 缺 Key / 错 Key → 401 |
-| SQL 只读守卫 | ① 只读账号 ② `SqlGuard`：仅允许单条 SELECT/WITH，拒绝 DDL/DML/多语句；无 LIMIT 时兜底 LIMIT 1000；query timeout 10s | 写语句（UPDATE/DROP）被拒并返回明确错误 |
-| Redis 缓存 + 限流 | 同一 `spring-boot-starter-data-redis` 依赖：① 同 agent + 同问题的结果缓存，TTL 300s，命中直接返回；② 按 IP / API Key 令牌桶，默认 10 次/分钟 | 连问两次同一题，第二次 LLM 调用 0 次（日志可证）；第 11 次请求 → 429 |
-| Token 计量 | 每次 run 记录 prompt / completion token 数、耗时，写表 + 查询接口 | 能查到单次问答的 token 与估算成本 |
-| 超时与降级 | LLM 调用超时重试 1 次；SQL 生成失败回灌重生成（DataAgent 自带，上限 3 次）；仍失败 → 返回可读的失败原因 | 人为超时/错 SQL 时，用户看到「失败原因」而不是 500 |
+| API Key 鉴权（DataAgent 已有） | 代码在 `config/WebFluxSecurityConfiguration` + `security/AgentApiKey*`：只保护 `GET /api/stream/search`，读 `X-API-Key` 头或 `Authorization: Bearer`，按 `agentId` 校验 `agent.api_key`。我们不改代码，只验证 | 缺 Key / 错 Key → 401（curl 证据） |
+| SQL 只读守卫 | ① 只读账号 ② `SqlGuard`：仅允许单条 SELECT/WITH，拒绝 DDL/DML/多语句；无 LIMIT 时兜底 LIMIT 1000 | 写语句（UPDATE/DROP）被拒并返回明确错误 |
+| Redis 缓存 + 限流 | 同一 `spring-boot-starter-data-redis` 依赖：① 同 agent + 同问题的结果缓存，TTL 300s，命中直接返回；② 按 IP 令牌桶，默认 10 次/分钟 | 连问两次同一题，第二次 LLM 调用 0 次（日志可证）；第 11 次请求 → 429 |
+| Token 计量 | 进程内累计每次 LLM 调用的 prompt / completion token（`TokenUsageRecorder`），`GET /api/metrics/token-usage` 查询 | 能查到累计 token |
+| 超时与降级 | LLM 调用超时重试 1 次；SQL 生成失败回灌重生成（DataAgent 自带：`max-sql-retry-count: 10`，即最多 10 次）；仍失败 → 返回可读的失败原因 | 人为超时/错 SQL 时，用户看到「失败原因」而不是 500 |
 
 ## 7. 评测设计
 
@@ -244,7 +244,7 @@ EX(B) ≥ 70%；拒答题正确率 100%；EX(B) ≥ EX(A)。
 
 ## 8. 部署
 
-- **本地**：`docker compose up` 起 MySQL（含 `stock_agent` 初始化脚本）、Elasticsearch 8（或 Milvus）、后端 `data-agent-management`、Nuxt 前端、Sandbox 所需 Docker
+- **本地**：仓库自带 `docker-file/docker-compose.yml`（MySQL + backend + frontend + 两个示例数据源）；我们改造成：MySQL（管理库 `saa_data_agent` + 业务库 `stock_agent`）、backend、frontend。向量库默认内存 SimpleVectorStore（不用起 ES）；要持久化再启用 `SPRING_PROFILES_ACTIVE=elasticsearch` 或 `milvus`。Python 沙箱用宿主 Docker socket
 - **云上**：1 台 4C8G 服务器（学生机/按量），可选域名 + HTTPS；公网可访问地址写进 README
 - **仓库**：GitHub 公开仓库 `ashare-data-agent`，README 写明「基于 spring-ai-alibaba/DataAgent（Apache-2.0）二次开发」+ 改动清单 + 评测表 + 部署地址 + 演示录屏
 - **许可**：保留原 `LICENSE`、保留源文件版权头；新增文件不覆盖原版权信息
