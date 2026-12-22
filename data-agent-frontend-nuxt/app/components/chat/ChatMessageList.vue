@@ -116,6 +116,10 @@
 							<v-card v-else class="ai-card" elevation="1">
 								<div class="md-body" v-html="renderMarkdown(message.content)" />
 							</v-card>
+							<div v-if="message.id" class="fb-row">
+								<v-btn size="x-small" variant="text" :disabled="voted.has(message.id)" @click="sendFeedback(message, 1)">有用</v-btn>
+								<v-btn size="x-small" variant="text" :disabled="voted.has(message.id)" @click="sendFeedback(message, -1)">没用</v-btn>
+							</div>
 						</div>
 					</div>
 
@@ -196,7 +200,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue';
+import { ref, computed, watch, nextTick, reactive } from 'vue';
 import DOMPurify from 'dompurify';
 import { renderMarkdownContent } from '~/utils/markdown';
 import { useEchartsRenderer } from '~/composables/useEchartsRenderer';
@@ -217,6 +221,23 @@ const TIMELINE_ABSORBED_TYPES = new Set([
 ]);
 
 const store = useChatStore();
+const voted = reactive(new Set<string | number>());
+
+async function sendFeedback(message: ChatMessage, vote: 1 | -1) {
+	if (!message?.id || voted.has(message.id)) return;
+	const mid = Number(message.id);
+	await fetch('/api/feedback', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({
+			sessionId: store.currentSession?.id ?? '',
+			messageId: Number.isFinite(mid) ? mid : null,
+			vote,
+			comment: '',
+		}),
+	});
+	voted.add(message.id);
+}
 const listRef = ref<HTMLElement | null>(null);
 const { renderECharts } = useEchartsRenderer();
 

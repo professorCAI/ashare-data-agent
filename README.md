@@ -1,3 +1,14 @@
+> **二次开发说明（2026-12，课设）**
+>
+> 本仓库基于 [spring-ai-alibaba/DataAgent](https://github.com/spring-ai-alibaba/DataAgent)（Apache-2.0，上游 commit `27e7baa`）二次开发，原项目版权归其作者所有。本仓库的改动：
+>
+> 1. 业务库换成自建 A 股行情库 `stock_agent`（52 只 × 2015–2023 前复权日线，见 `etl/`）
+> 2. 新增 3 份业务知识文档（`knowledge/`）、40 题评测集（`eval/`）与设计/计划文档（`docs/`）
+> 3. 新增护栏：`SqlGuard` 只读 SQL 守卫、Redis 限流 / 问答缓存、Token 用量统计（`com.alibaba.cloud.ai.dataagent.guard`）
+> 4. 课设增补：自选股 + 股票搜索、市场概览首页、问答反馈（详见 `docs/01-业务需求与用例.md`）
+>
+> 演示地址：（部署后填）｜评测结果见 `eval/report.md`
+
 <div align="center">
   <p>中文 | <a href="./README-en.md">English</a></p>
   <h1>Spring AI Alibaba DataAgent</h1>

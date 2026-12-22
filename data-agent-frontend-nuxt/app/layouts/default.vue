@@ -155,14 +155,22 @@
 								color="primary"
 								@click="navigateToPath('/chat')"
 							/>
-							<!-- <v-list-item
+							<v-list-item
+								prepend-icon="mdi-star-outline"
+								:active="isActive('/watchlist')"
+								class="rounded-lg mb-1 navigation-item"
+								color="primary"
+								title="自选股"
+								@click="navigateToPath('/watchlist')"
+							/>
+							<v-list-item
 								prepend-icon="mdi-chart-box-outline"
 								:active="isActive('/dashboard')"
 								class="rounded-lg mb-1 navigation-item"
 								color="primary"
-								title="数据看板"
+								title="市场概览"
 								@click="navigateToPath('/dashboard')"
-							/> -->
+							/>
 							<v-list-item
 								prepend-icon="mdi-auto-fix"
 								:active="isActive('/prompt-config')"
@@ -348,7 +356,8 @@ const globalChatModelName = ref('');
 
 const routeTitleMap: Record<string, string> = {
 	'/chat': '数据问答',
-	'/dashboard': '数据看板',
+	'/dashboard': '市场概览',
+	'/watchlist': '自选股',
 	'/prompt-config': '提示词配置',
 	'/knowledge/business': '业务知识配置',
 	'/knowledge/agents': '智能体知识库',

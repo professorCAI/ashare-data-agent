@@ -12,6 +12,10 @@ spring:
   codec:
     # Python workflow timelines can contain generated code, result data and the final report.
     max-in-memory-size: 10MB
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
   datasource:
     url: ${DATA_AGENT_DATASOURCE_URL:jdbc:mysql://127.0.0.1:3306/saa_data_agent?useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&allowMultiQueries=true&allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai}
     username: ${DATA_AGENT_DATASOURCE_USERNAME:root}
@@ -92,3 +96,9 @@ logging:
     com.alibaba.cloud.ai.dataagent.workflow.node: info
     com.alibaba.cloud.ai.mapper: info
     org.springframework.jdbc: info
+
+# 护栏配置（2026-12 增补）
+data-agent:
+  guard:
+    rate-limit-per-minute: ${GUARD_RATE_LIMIT_PER_MINUTE:10}
+    cache-ttl-seconds: ${GUARD_CACHE_TTL_SECONDS:300}

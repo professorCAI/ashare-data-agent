@@ -15,6 +15,7 @@
  */
 package com.alibaba.cloud.ai.dataagent.service.llm.impls;
 
+import com.alibaba.cloud.ai.dataagent.guard.TokenUsageRecorder;
 import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.AiModelRegistry;
 import com.alibaba.cloud.ai.dataagent.service.llm.LlmService;
 import lombok.AllArgsConstructor;
@@ -29,9 +30,15 @@ public class StreamLlmService implements LlmService {
 
 	private final AiModelRegistry registry;
 
+	private final TokenUsageRecorder tokenUsageRecorder;
+
+	private Flux<ChatResponse> meter(Flux<ChatResponse> flux) {
+		return flux.doOnNext(tokenUsageRecorder::record);
+	}
+
 	@Override
 	public Flux<ChatResponse> call(String system, String user) {
-		return registry.getChatClient().prompt().system(system).user(user).stream().chatResponse();
+		return meter(registry.getChatClient().prompt().system(system).user(user).stream().chatResponse());
 	}
 
 	@Override
@@ -40,7 +47,7 @@ public class StreamLlmService implements LlmService {
 			.outputType(outputType)
 			.maxRepeatAttempts(2)
 			.build();
-		return Mono
+		return meter(Mono
 			.fromCallable(() -> registry.getChatClient()
 				.prompt()
 				.system(system)
@@ -49,17 +56,17 @@ public class StreamLlmService implements LlmService {
 				.call()
 				.chatResponse())
 			.subscribeOn(Schedulers.boundedElastic())
-			.flux();
+			.flux());
 	}
 
 	@Override
 	public Flux<ChatResponse> callSystem(String system) {
-		return registry.getChatClient().prompt().system(system).stream().chatResponse();
+		return meter(registry.getChatClient().prompt().system(system).stream().chatResponse());
 	}
 
 	@Override
 	public Flux<ChatResponse> callUser(String user) {
-		return registry.getChatClient().prompt().user(user).stream().chatResponse();
+		return meter(registry.getChatClient().prompt().user(user).stream().chatResponse());
 	}
 
 	@Override
@@ -68,10 +75,10 @@ public class StreamLlmService implements LlmService {
 			.outputType(outputType)
 			.maxRepeatAttempts(2)
 			.build();
-		return Mono
+		return meter(Mono
 			.fromCallable(() -> registry.getChatClient().prompt().user(user).advisors(advisor).call().chatResponse())
 			.subscribeOn(Schedulers.boundedElastic())
-			.flux();
+			.flux());
 	}
 
 }

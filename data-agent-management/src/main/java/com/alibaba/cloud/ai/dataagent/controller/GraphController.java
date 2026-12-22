@@ -17,6 +17,7 @@ package com.alibaba.cloud.ai.dataagent.controller;
 
 import com.alibaba.cloud.ai.dataagent.dto.GraphRequest;
 import com.alibaba.cloud.ai.dataagent.enums.GraphEventType;
+import com.alibaba.cloud.ai.dataagent.guard.AnswerCacheService;
 import com.alibaba.cloud.ai.dataagent.service.graph.GraphService;
 import com.alibaba.cloud.ai.dataagent.vo.GraphNodeResponse;
 import lombok.AllArgsConstructor;
@@ -46,6 +47,8 @@ public class GraphController {
 
 	private final GraphService graphService;
 
+	private final AnswerCacheService answerCacheService;
+
 	@GetMapping(value = "/stream/search", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
 	public Flux<ServerSentEvent<GraphNodeResponse>> streamSearch(@RequestParam("agentId") String agentId,
 			@RequestParam(value = "conversationId", required = false) String conversationId,
@@ -71,7 +74,21 @@ public class GraphController {
 			.rejectedPlan(rejectedPlan)
 			.nl2sqlOnly(nl2sqlOnly)
 			.build();
-		graphService.graphStreamProcess(sink, request);
+		String cacheKey = answerCacheService.key(agentId, query);
+		String cached = answerCacheService.get(cacheKey);
+		if (cached != null) {
+			sink.tryEmitNext(ServerSentEvent.<GraphNodeResponse>builder()
+				.data(GraphNodeResponse.finalAnswer(agentId, threadId, cached))
+				.build());
+			sink.tryEmitNext(ServerSentEvent.<GraphNodeResponse>builder()
+				.event(STREAM_EVENT_COMPLETE)
+				.data(GraphNodeResponse.complete(agentId, threadId))
+				.build());
+			sink.tryEmitComplete();
+		}
+		else {
+			graphService.graphStreamProcess(sink, request);
+		}
 
 		return sink.asFlux().filter(sse -> {
 			// 1. 如果 event 是 "complete" 或 "error"，直接放行（不管 text 是否为空）
@@ -98,6 +115,12 @@ public class GraphController {
 				log.error("Error occurred during streaming, threadId: {}: ", request.getThreadId(), e);
 				if (request.getThreadId() != null) {
 					graphService.stopStreamProcessing(request.getThreadId());
+				}
+			})
+			.doOnNext(sse -> {
+				GraphNodeResponse data = sse.data();
+				if (data != null && data.getEventType() == GraphEventType.FINAL_ANSWER && data.getText() != null) {
+					answerCacheService.put(cacheKey, data.getText());
 				}
 			})
 			.doOnComplete(() -> log.info("Stream completed successfully, threadId: {}", request.getThreadId()));

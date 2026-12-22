@@ -15,6 +15,7 @@
  */
 package com.alibaba.cloud.ai.dataagent.config;
 
+import com.alibaba.cloud.ai.dataagent.guard.TokenUsageRecorder;
 import com.alibaba.cloud.ai.dataagent.properties.CodeExecutorProperties;
 import com.alibaba.cloud.ai.dataagent.properties.DataAgentProperties;
 import com.alibaba.cloud.ai.dataagent.properties.FileStorageProperties;
@@ -114,8 +115,8 @@ public class DataAgentConfiguration implements DisposableBean {
 
 	@Bean
 	@ConditionalOnMissingBean(LlmService.class)
-	public LlmService llmService(AiModelRegistry aiModelRegistry) {
-		return new StreamLlmService(aiModelRegistry);
+	public LlmService llmService(AiModelRegistry aiModelRegistry, TokenUsageRecorder tokenUsageRecorder) {
+		return new StreamLlmService(aiModelRegistry, tokenUsageRecorder);
 	}
 
 	@Bean
