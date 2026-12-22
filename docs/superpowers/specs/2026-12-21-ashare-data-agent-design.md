@@ -288,3 +288,18 @@ EX(B) ≥ 70%；拒答题正确率 100%；EX(B) ≥ EX(A)。
 - 把 `D:\Quantitative Trading Framework\results\strategy_result.json` 导成 `strategy_result` 表，让 Agent 回答「13 个策略里夏普最高的是哪个」
 - 接 Langfuse / OpenTelemetry 观测面板
 - 多轮追问的评测扩充
+
+
+---
+
+## 12. 课设版增补功能（2026-12-22 追加）
+
+课设版（截止约 1 月 5 日）在主线 Task 1–8 之外追加 3 个独立小功能，给课设补"业务面"，由小组分工并行做（详细步骤见实现计划 Task 17–19）：
+
+| # | 功能 | 新增 | 接口 |
+|---|---|---|---|
+| ① | 自选股 + 股票搜索 | 表 `watchlist`；`watchlist.vue` 页 | `GET/POST /api/watchlist`、`DELETE /api/watchlist/{code}`、`GET /api/stocks/search?q=` |
+| ② | 市场概览首页 | 复用占位的 `dashboard.vue` | `GET /api/market/overview?date=` |
+| ③ | 问答反馈（点赞/点踩 + badcase 列表） | 表 `answer_feedback`；`feedback.vue` 页 | `POST /api/feedback`、`GET /api/feedback/badcases`、`GET /api/feedback/summary` |
+
+排期：主线 Task 2–8 在 12/30 前完成；Task 17–19 于 1/2 前合入。评测（Task 9–11）、护栏（Task 12–15）、部署（Task 16）仍放课设之后。

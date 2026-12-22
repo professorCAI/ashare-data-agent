@@ -1740,3 +1740,710 @@ git commit -m "docs: add deployment compose and secondary-development notes"
 1. **Spec 覆盖**：spec §1 用户故事 → Task 8/11 验证；§3 数据层 → Task 4/5/6；§4 知识库 → Task 7/8；§5 数据流改动点 → §6 与 Task 12/13；§6 护栏 → Task 12（SqlGuard）/13（Redis）/14（Token）/15（验证脚本）＋ 既有 API Key 在 Task 15 里验证；§7 评测 → Task 9/10/11；§8 部署 → Task 16；§9 排期 → 阶段一~五。
 2. **无占位符**：所有新建文件都给了完整内容；唯一随执行产生的内容（`eval/report.md` 的数字、公网地址）在 Task 11/16 里有明确的生成方式。
 3. **命名一致**：`SqlGuard.enforceReadOnly`、`AnswerCacheService.{key,get,put}`、`TokenUsageRecorder.{record,snapshot}`、`/api/metrics/token-usage`、环境变量 `EVAL_*` / `GUARD_*` / `REDIS_*` 全篇一致。
+
+
+---
+
+## 课设版增补（2026-12-22 追加）
+
+> 用户选定 3 个增补功能：**① 自选股 + 股票搜索、② 市场概览首页、③ 问答反馈（点赞 / 点踩）**。
+> 定位：给课设补"业务面"，三个都是独立小模块，适合组员并行做。
+> 排期：主线 Task 2–8 在 12/30 前完成；Task 17–19 由组员认领，**1/2 前合入**。
+> 说明：管理库与业务库在同一个 MySQL 实例上，SQL 里用 `stock_agent.stock_info` 这样的跨库名即可（管理库连接账号 root 有权限）。
+
+### Task 17: ① 自选股 + 股票搜索
+
+**Files:**
+- Create: `etl/course_design.sql`
+- Create: `.../entity/WatchlistItem.java`
+- Create: `.../mapper/WatchlistMapper.java`
+- Create: `.../controller/WatchlistController.java`
+- Create: `data-agent-frontend-nuxt/app/pages/watchlist.vue`
+- Modify: `data-agent-frontend-nuxt/app/layouts/default.vue`（加导航项 + title 映射）
+
+**Interfaces:**
+- `GET /api/watchlist` → `[{code, name, industry, note, createTime}]`
+- `POST /api/watchlist` `{code, note}` → 200；重复 / 代码不存在 → 400 `{message}`
+- `DELETE /api/watchlist/{code}` → 200
+- `GET /api/stocks/search?q=茅台` → `[{code, name, industry}]`（上限 20）
+
+- [ ] **Step 1: 写 `etl/course_design.sql`**
+
+```sql
+-- 课设增补：自选股 + 问答反馈
+CREATE TABLE IF NOT EXISTS watchlist (
+  id          BIGINT       NOT NULL AUTO_INCREMENT,
+  code        VARCHAR(10)  NOT NULL,
+  note        VARCHAR(200) NULL,
+  create_time DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_watchlist_code (code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='自选股';
+
+CREATE TABLE IF NOT EXISTS answer_feedback (
+  id          BIGINT       NOT NULL AUTO_INCREMENT,
+  session_id  VARCHAR(64)  NOT NULL,
+  message_id  BIGINT       NULL,
+  vote        TINYINT      NOT NULL COMMENT '1 有用 / -1 没用',
+  comment     VARCHAR(500) NULL,
+  create_time DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_feedback_session (session_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='问答反馈（点赞 / 点踩）';
+```
+
+- [ ] **Step 2: 执行 DDL**
+
+```powershell
+docker exec -i da-mysql mysql -uroot -proot saa_data_agent < E:\JavaProjects\ashare-data-agent\etl\course_design.sql
+```
+Expected: 无报错；`SHOW TABLES` 多出 `watchlist`、`answer_feedback`。
+
+- [ ] **Step 3: 写 `.../entity/WatchlistItem.java`**（Apache 头照抄）
+
+```java
+package com.alibaba.cloud.ai.dataagent.entity;
+
+import java.time.LocalDateTime;
+
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+/**
+ * 自选股
+ */
+@Data
+@NoArgsConstructor
+public class WatchlistItem {
+
+	private Long id;
+
+	private String code;
+
+	private String note;
+
+	private LocalDateTime createTime;
+
+}
+```
+
+- [ ] **Step 4: 写 `.../mapper/WatchlistMapper.java`**
+
+```java
+package com.alibaba.cloud.ai.dataagent.mapper;
+
+import java.util.List;
+import java.util.Map;
+
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+@Mapper
+public interface WatchlistMapper {
+
+	@Select("""
+			SELECT w.code, s.name, s.industry, w.note, w.create_time AS createTime
+			FROM watchlist w
+			LEFT JOIN stock_agent.stock_info s ON s.code = w.code
+			ORDER BY w.id DESC
+			""")
+	List<Map<String, Object>> listWithInfo();
+
+	@Select("SELECT COUNT(*) FROM stock_agent.stock_info WHERE code = #{code}")
+	int countStock(@Param("code") String code);
+
+	@Insert("INSERT INTO watchlist (code, note) VALUES (#{code}, #{note})")
+	int insert(@Param("code") String code, @Param("note") String note);
+
+	@Delete("DELETE FROM watchlist WHERE code = #{code}")
+	int deleteByCode(@Param("code") String code);
+
+	@Select("""
+			SELECT code, name, industry FROM stock_agent.stock_info
+			WHERE code LIKE CONCAT('%', #{q}, '%')
+			   OR name LIKE CONCAT('%', #{q}, '%')
+			   OR industry LIKE CONCAT('%', #{q}, '%')
+			ORDER BY code LIMIT 20
+			""")
+	List<Map<String, Object>> searchStocks(@Param("q") String q);
+
+}
+```
+
+- [ ] **Step 5: 写 `.../controller/WatchlistController.java`**
+
+```java
+package com.alibaba.cloud.ai.dataagent.controller;
+
+import java.util.List;
+import java.util.Map;
+
+import com.alibaba.cloud.ai.dataagent.mapper.WatchlistMapper;
+import lombok.AllArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api")
+@CrossOrigin(origins = "*")
+@AllArgsConstructor
+public class WatchlistController {
+
+	private final WatchlistMapper watchlistMapper;
+
+	@GetMapping("/watchlist")
+	public ResponseEntity<List<Map<String, Object>>> list() {
+		return ResponseEntity.ok(watchlistMapper.listWithInfo());
+	}
+
+	@PostMapping("/watchlist")
+	public ResponseEntity<Map<String, Object>> add(@RequestBody Map<String, String> body) {
+		String code = body.get("code");
+		String note = body.getOrDefault("note", "");
+		if (code == null || code.isBlank()) {
+			return ResponseEntity.badRequest().body(Map.of("message", "code 不能为空"));
+		}
+		if (watchlistMapper.countStock(code) == 0) {
+			return ResponseEntity.badRequest().body(Map.of("message", "股票代码不存在：" + code));
+		}
+		try {
+			watchlistMapper.insert(code, note);
+		}
+		catch (DuplicateKeyException e) {
+			return ResponseEntity.badRequest().body(Map.of("message", "已在自选股中：" + code));
+		}
+		return ResponseEntity.ok(Map.of("code", code));
+	}
+
+	@DeleteMapping("/watchlist/{code}")
+	public ResponseEntity<Map<String, Object>> remove(@PathVariable("code") String code) {
+		watchlistMapper.deleteByCode(code);
+		return ResponseEntity.ok(Map.of("code", code));
+	}
+
+	@GetMapping("/stocks/search")
+	public ResponseEntity<List<Map<String, Object>>> search(@RequestParam("q") String q) {
+		if (q == null || q.isBlank()) {
+			return ResponseEntity.ok(List.of());
+		}
+		return ResponseEntity.ok(watchlistMapper.searchStocks(q.trim()));
+	}
+
+}
+```
+
+- [ ] **Step 6: 重启后端，curl 验证**
+
+```powershell
+curl.exe -s "http://localhost:8065/api/stocks/search?q=%E8%8C%85%E5%8F%B0"
+curl.exe -s -X POST -H "Content-Type: application/json" -d "{\"code\":\"600519\",\"note\":\"龙头\"}" http://localhost:8065/api/watchlist
+curl.exe -s http://localhost:8065/api/watchlist
+curl.exe -s -X DELETE http://localhost:8065/api/watchlist/600519
+```
+Expected: 第一次返回含 `600519 贵州茅台 白酒食品` 的数组；POST 返回 `{"code":"600519"}`；列表里有 `600519` + 名称 + 行业；DELETE 后列表为空数组。
+
+- [ ] **Step 7: 写 `data-agent-frontend-nuxt/app/pages/watchlist.vue`**（Nuxt `routeRules` 已把 `/api/**` 代理到 8065，直接 fetch 相对路径）
+
+```vue
+<template>
+  <section style="padding: 24px 32px; max-width: 920px">
+    <h1 style="font-size: 22px; margin-bottom: 12px">自选股</h1>
+    <v-text-field v-model="q" label="搜索代码 / 名称 / 行业" density="compact" hide-details
+      style="max-width: 360px; margin-bottom: 12px" @update:model-value="onSearch" />
+    <v-list v-if="results.length" density="compact" style="max-width: 460px; margin-bottom: 16px">
+      <v-list-item v-for="r in results" :key="r.code" :title="`${r.code} ${r.name}`" :subtitle="r.industry">
+        <template #append>
+          <v-btn size="small" @click="add(r.code)">加入自选</v-btn>
+        </template>
+      </v-list-item>
+    </v-list>
+    <v-table density="compact">
+      <thead>
+        <tr><th>代码</th><th>名称</th><th>行业</th><th>备注</th><th></th></tr>
+      </thead>
+      <tbody>
+        <tr v-for="w in list" :key="w.code">
+          <td>{{ w.code }}</td><td>{{ w.name }}</td><td>{{ w.industry }}</td><td>{{ w.note }}</td>
+          <td><v-btn size="small" variant="text" color="red" @click="remove(w.code)">移除</v-btn></td>
+        </tr>
+      </tbody>
+    </v-table>
+    <p v-if="!list.length" style="color: #888; margin-top: 8px">还没有自选股，先搜一只加入吧。</p>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { onMounted, ref } from 'vue';
+
+interface StockHit { code: string; name: string; industry: string }
+interface WatchItem extends StockHit { note: string }
+
+const q = ref('');
+const results = ref<StockHit[]>([]);
+const list = ref<WatchItem[]>([]);
+let timer: ReturnType<typeof setTimeout> | null = null;
+
+async function loadList() {
+  const r = await fetch('/api/watchlist').then(x => x.json());
+  list.value = Array.isArray(r) ? r : [];
+}
+
+function onSearch(v: string) {
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(async () => {
+    if (!v || !v.trim()) { results.value = []; return; }
+    results.value = await fetch(`/api/stocks/search?q=${encodeURIComponent(v.trim())}`).then(x => x.json());
+  }, 250);
+}
+
+async function add(code: string) {
+  const res = await fetch('/api/watchlist', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, note: '' }),
+  });
+  if (!res.ok) { const j = await res.json().catch(() => ({})); alert(j.message || '加入失败'); return; }
+  results.value = []; q.value = '';
+  await loadList();
+}
+
+async function remove(code: string) {
+  await fetch(`/api/watchlist/${code}`, { method: 'DELETE' });
+  await loadList();
+}
+
+onMounted(loadList);
+</script>
+```
+
+- [ ] **Step 8: 改 `app/layouts/default.vue`**：在「数据问答」的 `<v-list-item ... />`（约 151–158 行）之后照原样加一项（`prepend-icon="mdi-star-outline"`、`title="自选股"`、`:active="isActive('/watchlist')"`、`@click="navigateToPath('/watchlist')"`）；并在 `routeTitleMap`（`'/dashboard': '数据看板',` 那行后）加一行 `'/watchlist': '自选股',`
+- [ ] **Step 9: 打开 http://localhost:3000/watchlist 验证**：搜「茅台」→ 加入 → 列表出现 → 移除。
+- [ ] **Step 10: Commit**
+
+```powershell
+git add etl/course_design.sql data-agent-management/src/main/java/com/alibaba/cloud/ai/dataagent/entity/WatchlistItem.java data-agent-management/src/main/java/com/alibaba/cloud/ai/dataagent/mapper/WatchlistMapper.java data-agent-management/src/main/java/com/alibaba/cloud/ai/dataagent/controller/WatchlistController.java data-agent-frontend-nuxt/app/pages/watchlist.vue data-agent-frontend-nuxt/app/layouts/default.vue
+git commit -m "feat(watchlist): add stock search and watchlist feature"
+```
+
+### Task 18: ② 市场概览首页（把占位的 dashboard.vue 用起来）
+
+**Files:**
+- Create: `.../mapper/MarketOverviewMapper.java`
+- Create: `.../controller/MarketOverviewController.java`
+- Modify: `data-agent-frontend-nuxt/app/pages/dashboard.vue`（替换占位内容）
+- Modify: `data-agent-frontend-nuxt/app/layouts/default.vue`（`/dashboard` 的导航项目前是注释掉的：取消注释、标题改「市场概览」；`routeTitleMap` 的 `'/dashboard'` 改「市场概览」）
+
+**Interfaces:**
+- `GET /api/market/overview?date=2023-12-29`（不传 date 取最新交易日）→ `{ tradeDate, total, up, down, flat, noPrev, topGainers[{code,name,pct,close,industry,...}], topAmount[同], industries[{industry, avgPct}] }`
+
+- [ ] **Step 1: 写 `.../mapper/MarketOverviewMapper.java`**
+
+```java
+package com.alibaba.cloud.ai.dataagent.mapper;
+
+import java.util.List;
+import java.util.Map;
+
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+@Mapper
+public interface MarketOverviewMapper {
+
+	@Select("SELECT DATE_FORMAT(MAX(trade_date), '%Y-%m-%d') FROM stock_agent.stock_daily")
+	String latestDate();
+
+	@Select("""
+			WITH h AS (
+			  SELECT code, trade_date, close, amount,
+			         LAG(close) OVER (PARTITION BY code ORDER BY trade_date) AS prev_close
+			  FROM stock_agent.stock_daily
+			  WHERE trade_date <= #{date}
+			)
+			SELECT h.code, s.name, s.industry, h.close, h.prev_close AS prevClose, h.amount
+			FROM h JOIN stock_agent.stock_info s ON s.code = h.code
+			WHERE h.trade_date = #{date}
+			""")
+	List<Map<String, Object>> dayRows(@Param("date") String date);
+
+}
+```
+
+- [ ] **Step 2: 写 `.../controller/MarketOverviewController.java`**
+
+```java
+package com.alibaba.cloud.ai.dataagent.controller;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+import com.alibaba.cloud.ai.dataagent.mapper.MarketOverviewMapper;
+import lombok.AllArgsConstructor;
+import org.springframework.web.bind.annotation.CrossOrigin;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/market")
+@CrossOrigin(origins = "*")
+@AllArgsConstructor
+public class MarketOverviewController {
+
+	private final MarketOverviewMapper mapper;
+
+	@GetMapping("/overview")
+	public Map<String, Object> overview(@RequestParam(value = "date", required = false) String date) {
+		String tradeDate = (date == null || date.isBlank()) ? mapper.latestDate() : date;
+		List<Map<String, Object>> rows = mapper.dayRows(tradeDate);
+
+		int up = 0, down = 0, flat = 0, noPrev = 0;
+		List<Map<String, Object>> withPct = new ArrayList<>();
+		for (Map<String, Object> r : rows) {
+			Object p = r.get("prevClose");
+			BigDecimal close = new BigDecimal(String.valueOf(r.get("close")));
+			if (p == null) {
+				noPrev++;
+				continue;
+			}
+			BigDecimal prev = new BigDecimal(String.valueOf(p));
+			BigDecimal pct = close.subtract(prev).multiply(BigDecimal.valueOf(100))
+					.divide(prev, 2, RoundingMode.HALF_UP);
+			if (pct.signum() > 0) {
+				up++;
+			}
+			else if (pct.signum() < 0) {
+				down++;
+			}
+			else {
+				flat++;
+			}
+			Map<String, Object> m = new LinkedHashMap<>(r);
+			m.put("pct", pct);
+			withPct.add(m);
+		}
+
+		List<Map<String, Object>> topGainers = withPct.stream()
+				.sorted(Comparator.comparing((Map<String, Object> m) -> (BigDecimal) m.get("pct")).reversed())
+				.limit(5)
+				.toList();
+		List<Map<String, Object>> topAmount = withPct.stream()
+				.sorted(Comparator.comparing((Map<String, Object> m) -> new BigDecimal(String.valueOf(m.get("amount"))))
+						.reversed())
+				.limit(5)
+				.toList();
+
+		Map<String, List<BigDecimal>> byIndustry = new TreeMap<>();
+		for (Map<String, Object> r : withPct) {
+			byIndustry.computeIfAbsent(String.valueOf(r.get("industry")), k -> new ArrayList<>())
+					.add((BigDecimal) r.get("pct"));
+		}
+		List<Map<String, Object>> industries = byIndustry.entrySet().stream()
+				.map(e -> {
+					BigDecimal sum = e.getValue().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+					BigDecimal avg = sum.divide(BigDecimal.valueOf(e.getValue().size()), 2, RoundingMode.HALF_UP);
+					Map<String, Object> m = new LinkedHashMap<>();
+					m.put("industry", e.getKey());
+					m.put("avgPct", avg);
+					return m;
+				})
+				.sorted(Comparator.comparing((Map<String, Object> m) -> (BigDecimal) m.get("avgPct")).reversed())
+				.toList();
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("tradeDate", tradeDate);
+		out.put("total", rows.size());
+		out.put("up", up);
+		out.put("down", down);
+		out.put("flat", flat);
+		out.put("noPrev", noPrev);
+		out.put("topGainers", topGainers);
+		out.put("topAmount", topAmount);
+		out.put("industries", industries);
+		return out;
+	}
+
+}
+```
+
+- [ ] **Step 3: 重启后端，验证**
+
+```powershell
+curl.exe -s "http://localhost:8065/api/market/overview?date=2023-12-29"
+curl.exe -s "http://localhost:8065/api/market/overview"
+```
+Expected: JSON 里 `up + down + flat + noPrev = total`、`topGainers` 5 条、`topAmount` 5 条、`industries` 17 条。
+
+- [ ] **Step 4: 覆盖 `app/pages/dashboard.vue`**（替换掉原来的占位内容）
+
+```vue
+<template>
+  <section class="ov">
+    <div class="ov-head">
+      <h1>市场概览</h1>
+      <span class="ov-date">{{ data?.tradeDate || '--' }} · 股票池 52 只</span>
+    </div>
+    <div class="ov-cards">
+      <div class="ov-card"><div class="n up">{{ data?.up ?? '-' }}</div><div class="k">上涨</div></div>
+      <div class="ov-card"><div class="n down">{{ data?.down ?? '-' }}</div><div class="k">下跌</div></div>
+      <div class="ov-card"><div class="n">{{ data?.flat ?? '-' }}</div><div class="k">平盘</div></div>
+      <div class="ov-card"><div class="n">{{ data?.total ?? '-' }}</div><div class="k">有行情</div></div>
+    </div>
+    <div class="ov-cols">
+      <div>
+        <h2>涨幅前 5</h2>
+        <table>
+          <tr v-for="r in data?.topGainers || []" :key="r.code">
+            <td>{{ r.code }} {{ r.name }}</td><td class="up">{{ r.pct }}%</td>
+          </tr>
+        </table>
+      </div>
+      <div>
+        <h2>成交额前 5</h2>
+        <table>
+          <tr v-for="r in data?.topAmount || []" :key="r.code">
+            <td>{{ r.code }} {{ r.name }}</td><td>{{ (Number(r.amount) / 1e8).toFixed(2) }} 亿</td>
+          </tr>
+        </table>
+      </div>
+    </div>
+    <h2>行业涨跌幅（等权平均）</h2>
+    <table>
+      <tr v-for="i in data?.industries || []" :key="i.industry">
+        <td>{{ i.industry }}</td><td :class="Number(i.avgPct) >= 0 ? 'up' : 'down'">{{ i.avgPct }}%</td>
+      </tr>
+    </table>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { onMounted, ref } from 'vue';
+const data = ref<any>(null);
+onMounted(async () => { data.value = await fetch('/api/market/overview').then((r) => r.json()); });
+</script>
+
+<style scoped>
+.ov { padding: 24px 32px; }
+.ov-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+.ov-head h1 { font-size: 22px; }
+.ov-date { color: #888; font-size: 13px; }
+.ov-cards { display: flex; gap: 16px; margin-bottom: 20px; }
+.ov-card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px 20px; min-width: 110px; }
+.ov-card .n { font-size: 26px; font-weight: 600; }
+.ov-card .k { font-size: 12px; color: #888; }
+.up { color: #16a34a; }
+.down { color: #dc2626; }
+.ov-cols { display: flex; gap: 40px; margin-bottom: 24px; }
+h2 { font-size: 16px; margin: 0 0 8px; }
+table { border-collapse: collapse; font-size: 14px; }
+td { padding: 4px 16px 4px 0; }
+</style>
+```
+
+- [ ] **Step 5: 改 `app/layouts/default.vue`**：把约 159–166 行被注释的 `/dashboard` `<v-list-item ...>` 的注释去掉、`title="数据看板"` 改 `title="市场概览"`；`routeTitleMap` 的 `'/dashboard': '数据看板'` 改 `'/dashboard': '市场概览'`。
+- [ ] **Step 6: 打开 http://localhost:3000/dashboard 看数字与列表**。
+- [ ] **Step 7: Commit**
+
+```powershell
+git add data-agent-management/src/main/java/com/alibaba/cloud/ai/dataagent/mapper/MarketOverviewMapper.java data-agent-management/src/main/java/com/alibaba/cloud/ai/dataagent/controller/MarketOverviewController.java data-agent-frontend-nuxt/app/pages/dashboard.vue data-agent-frontend-nuxt/app/layouts/default.vue
+git commit -m "feat(market): add market overview dashboard page and API"
+```
+
+### Task 19: ③ 问答反馈（点赞 / 点踩 + badcase 列表）
+
+**Files:**
+- Create: `.../mapper/FeedbackMapper.java`
+- Create: `.../controller/FeedbackController.java`
+- Modify: `data-agent-frontend-nuxt/app/components/chat/ChatMessageList.vue`
+- Create: `data-agent-frontend-nuxt/app/pages/feedback.vue`
+
+**Interfaces:**
+- `POST /api/feedback` `{sessionId, messageId?, vote(1|-1), comment?}` → `{ok:true}` / 400 `{message}`
+- `GET /api/feedback/badcases?limit=50` → `[{id, sessionId, messageId, vote, comment, createTime}]`
+- `GET /api/feedback/summary` → `[{vote, n}]`
+
+- [ ] **Step 1: 写 `.../mapper/FeedbackMapper.java`**（`answer_feedback` 表在 Task 17 的 DDL 里）
+
+```java
+package com.alibaba.cloud.ai.dataagent.mapper;
+
+import java.util.List;
+import java.util.Map;
+
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+@Mapper
+public interface FeedbackMapper {
+
+	@Insert("""
+			INSERT INTO answer_feedback (session_id, message_id, vote, comment)
+			VALUES (#{sessionId}, #{messageId}, #{vote}, #{comment})
+			""")
+	int insert(@Param("sessionId") String sessionId, @Param("messageId") Long messageId,
+			@Param("vote") Integer vote, @Param("comment") String comment);
+
+	@Select("""
+			SELECT id, session_id AS sessionId, message_id AS messageId, vote, comment,
+			       create_time AS createTime
+			FROM answer_feedback WHERE vote = -1
+			ORDER BY id DESC LIMIT #{limit}
+			""")
+	List<Map<String, Object>> badcases(@Param("limit") int limit);
+
+	@Select("SELECT vote, COUNT(*) AS n FROM answer_feedback GROUP BY vote")
+	List<Map<String, Object>> summary();
+
+}
+```
+
+- [ ] **Step 2: 写 `.../controller/FeedbackController.java`**
+
+```java
+package com.alibaba.cloud.ai.dataagent.controller;
+
+import java.util.List;
+import java.util.Map;
+
+import com.alibaba.cloud.ai.dataagent.mapper.FeedbackMapper;
+import lombok.AllArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/feedback")
+@CrossOrigin(origins = "*")
+@AllArgsConstructor
+public class FeedbackController {
+
+	private final FeedbackMapper feedbackMapper;
+
+	@PostMapping
+	public ResponseEntity<Map<String, Object>> add(@RequestBody Map<String, Object> body) {
+		String sessionId = String.valueOf(body.getOrDefault("sessionId", ""));
+		Object voteObj = body.get("vote");
+		int vote = voteObj == null ? 0 : Integer.parseInt(String.valueOf(voteObj));
+		if (sessionId.isBlank() || (vote != 1 && vote != -1)) {
+			return ResponseEntity.badRequest().body(Map.of("message", "sessionId 必填，vote 只能是 1 或 -1"));
+		}
+		Long messageId = body.get("messageId") == null ? null : Long.valueOf(String.valueOf(body.get("messageId")));
+		String comment = body.get("comment") == null ? null : String.valueOf(body.get("comment"));
+		feedbackMapper.insert(sessionId, messageId, vote, comment);
+		return ResponseEntity.ok(Map.of("ok", true));
+	}
+
+	@GetMapping("/badcases")
+	public List<Map<String, Object>> badcases(@RequestParam(value = "limit", defaultValue = "50") int limit) {
+		return feedbackMapper.badcases(Math.min(limit, 200));
+	}
+
+	@GetMapping("/summary")
+	public List<Map<String, Object>> summary() {
+		return feedbackMapper.summary();
+	}
+
+}
+```
+
+- [ ] **Step 3: 重启后端，curl 验证**
+
+```powershell
+curl.exe -s -X POST -H "Content-Type: application/json" -d "{\"sessionId\":\"s1\",\"messageId\":1,\"vote\":-1,\"comment\":\"SQL 写错了\"}" http://localhost:8065/api/feedback
+curl.exe -s http://localhost:8065/api/feedback/badcases
+curl.exe -s http://localhost:8065/api/feedback/summary
+```
+Expected: POST 返回 `{"ok":true}`；badcases 里有刚才那条；summary 里 vote=-1 计数为 1。
+
+- [ ] **Step 4: 改 `ChatMessageList.vue`**：在 assistant 消息块（`v-else` 分支）末尾、对应 `</div>` 之前插入按钮；并在 `<script setup>` 加状态与函数（该文件已 `const store = useChatStore();` 约 219 行）
+
+模板插入：
+
+```html
+<div v-if="message.role !== 'user'" class="fb-row">
+  <v-btn size="x-small" variant="text" :disabled="voted.has(message.id)" @click="sendFeedback(message, 1)">有用</v-btn>
+  <v-btn size="x-small" variant="text" :disabled="voted.has(message.id)" @click="sendFeedback(message, -1)">没用</v-btn>
+</div>
+```
+
+脚本追加：
+
+```ts
+import { reactive } from 'vue';
+
+const voted = reactive(new Set<number>());
+
+async function sendFeedback(message: any, vote: 1 | -1) {
+  if (!message?.id || voted.has(message.id)) return;
+  await fetch('/api/feedback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionId: store.currentSession?.id ?? '',
+      messageId: message.id,
+      vote,
+      comment: '',
+    }),
+  });
+  voted.add(message.id);
+}
+```
+
+（若某条流式生成的消息 `message.id` 为空，直接跳过——`if (!message?.id) return` 已覆盖）
+
+- [ ] **Step 5: 写 `app/pages/feedback.vue`（badcase 列表页）**
+
+```vue
+<template>
+  <section style="padding: 24px 32px">
+    <h1 style="font-size: 22px; margin-bottom: 12px">点踩记录（badcase）</h1>
+    <p v-if="!rows.length" style="color: #888">还没有点踩记录。</p>
+    <v-table v-else density="compact">
+      <thead>
+        <tr><th>id</th><th>会话</th><th>消息</th><th>备注</th><th>时间</th></tr>
+      </thead>
+      <tbody>
+        <tr v-for="r in rows" :key="r.id">
+          <td>{{ r.id }}</td><td>{{ r.sessionId }}</td><td>{{ r.messageId }}</td>
+          <td>{{ r.comment }}</td><td>{{ r.createTime }}</td>
+        </tr>
+      </tbody>
+    </v-table>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { onMounted, ref } from 'vue';
+const rows = ref<any[]>([]);
+onMounted(async () => {
+  rows.value = await fetch('/api/feedback/badcases').then(x => x.json());
+});
+</script>
+```
+
+- [ ] **Step 6: 打开 http://localhost:3000/chat 问一句 → 点「没用」→ 打开 http://localhost:3000/feedback 能看到那条**。
+- [ ] **Step 7: Commit**
+
+```powershell
+git add data-agent-management/src/main/java/com/alibaba/cloud/ai/dataagent/mapper/FeedbackMapper.java data-agent-management/src/main/java/com/alibaba/cloud/ai/dataagent/controller/FeedbackController.java data-agent-frontend-nuxt/app/components/chat/ChatMessageList.vue data-agent-frontend-nuxt/app/pages/feedback.vue
+git commit -m "feat(feedback): add answer feedback and badcase list"
+```
+
+### 顺手项（不占工时）
+
+- **⑤ 导出 Excel**：`GET /api/export/result/{resultId}`（EasyExcel，pom 已有）——放课设后。
+- **⑥ 预设问题**：DataAgent 自带 `agent_preset_question`，在智能体配置页录 6 条预设问题即可（无需写码）：
+  「2023 年涨幅最高的 5 只股票？」「浦发银行 2015–2023 最大回撤是多少？」「2023 年成交额最高的行业？」
+  「贵州茅台 2023 年最高价？」「A 股股票池里有多少只银行股？」「年化波动率怎么算？」
