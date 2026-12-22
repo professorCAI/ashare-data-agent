@@ -18,6 +18,7 @@ package com.alibaba.cloud.ai.dataagent.controller;
 import com.alibaba.cloud.ai.dataagent.dto.GraphRequest;
 import com.alibaba.cloud.ai.dataagent.enums.GraphEventType;
 import com.alibaba.cloud.ai.dataagent.enums.TextType;
+import com.alibaba.cloud.ai.dataagent.guard.AnswerCacheService;
 import com.alibaba.cloud.ai.dataagent.service.graph.GraphService;
 import com.alibaba.cloud.ai.dataagent.vo.GraphNodeResponse;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,6 +46,9 @@ class GraphControllerTest {
 	private GraphService graphService;
 
 	@Mock
+	private AnswerCacheService answerCacheService;
+
+	@Mock
 	private ServerHttpResponse serverHttpResponse;
 
 	@Mock
@@ -54,7 +58,7 @@ class GraphControllerTest {
 
 	@BeforeEach
 	void setUp() {
-		graphController = new GraphController(graphService);
+		graphController = new GraphController(graphService, answerCacheService);
 	}
 
 	private void stubResponseHeaders() {

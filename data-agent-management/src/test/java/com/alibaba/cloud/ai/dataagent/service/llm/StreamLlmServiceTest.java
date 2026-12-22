@@ -16,6 +16,7 @@
 package com.alibaba.cloud.ai.dataagent.service.llm;
 
 import com.alibaba.cloud.ai.dataagent.dto.prompt.FeasibilityAssessmentOutputDTO;
+import com.alibaba.cloud.ai.dataagent.guard.TokenUsageRecorder;
 import com.alibaba.cloud.ai.dataagent.service.aimodelconfig.AiModelRegistry;
 import com.alibaba.cloud.ai.dataagent.service.llm.impls.StreamLlmService;
 import com.alibaba.cloud.ai.dataagent.util.ChatResponseUtil;
@@ -60,7 +61,7 @@ class StreamLlmServiceTest {
 	@BeforeEach
 	void setUp() {
 		mockResponse = ChatResponseUtil.createPureResponse("streamed output");
-		streamLlmService = new StreamLlmService(registry);
+		streamLlmService = new StreamLlmService(registry, new TokenUsageRecorder());
 	}
 
 	private void stubPrompt() {
